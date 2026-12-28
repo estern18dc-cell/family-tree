@@ -1,9 +1,5 @@
 # Rebuilds the website from estern18dc-cell/family-history when the family changes something there.
 # If the data check fails, nothing is published and the site stays as it was.
-# Needs two repository secrets (Settings > Secrets and variables > Actions):
-#   SITE_PASSWORD  the family password the site is locked with
-#   SOURCE_TOKEN   a fine-grained token that can read family-history (Contents: read-only)
-# Until both are there, it skips quietly and the site stays as it is.
 name: update site
 on:
   schedule:
@@ -19,21 +15,11 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - id: ready
-        env:
-          P: ${{ secrets.SITE_PASSWORD }}
-          T: ${{ secrets.SOURCE_TOKEN }}
-        run: |
-          if [ -n "$P" ] && [ -n "$T" ]; then echo "yes=1" >> "$GITHUB_OUTPUT"
-          else echo "::notice::SITE_PASSWORD or SOURCE_TOKEN is not set, so the site was not updated."; fi
-      - if: steps.ready.outputs.yes
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with: { path: site }
-      - if: steps.ready.outputs.yes
-        uses: actions/checkout@v4
-        with: { repository: estern18dc-cell/family-history, ref: main, path: code, persist-credentials: false, token: '${{ secrets.SOURCE_TOKEN }}' }
+      - uses: actions/checkout@v4
+        with: { repository: estern18dc-cell/family-history, ref: main, path: code, persist-credentials: false }
       - id: v
-        if: steps.ready.outputs.yes
         run: |
           new=$(git -C code rev-parse HEAD)
           old=$(cat site/built-from.txt 2>/dev/null || true)
@@ -42,24 +28,22 @@ jobs:
       - if: steps.v.outputs.changed == 'yes'
         uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - name: Check, build and lock
+      - name: Check and build
         if: steps.v.outputs.changed == 'yes'
-        env:
-          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
         run: |
           cd code
           node scripts/check.js
           FH_OUT="$RUNNER_TEMP/out" python3 src/build.py
-          node scripts/lock.js "$RUNNER_TEMP/out" ../site
       - name: Publish
         if: steps.v.outputs.changed == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
           NEW: ${{ steps.v.outputs.new }}
         run: |
+          cp "$RUNNER_TEMP/out/index.html" site/index.html
           cd site
           echo "$NEW" > built-from.txt
-          git add index.html tree.bin salt.txt built-from.txt
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update"
+          git add index.html built-from.txt
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update from family-history ${NEW:0:7}"
           git push
           gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
